@@ -1,0 +1,17 @@
+# local env
+.env
+
+# dbt artifacts
+sql/target/
+sql/dbt_packages/
+sql/logs/
+logs/
+
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# os
+.DS_Store

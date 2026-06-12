@@ -1,0 +1,139 @@
+name: avalon-pipeline
+
+# Real-time pipeline for Avalon University (Block 3).
+# Attaches to the Block 2 platform network ("avalon") for Postgres & Kafka;
+# bring avalon-infra up first.
+
+x-airflow-common: &airflow-common
+  build:
+    context: .
+    dockerfile: docker/airflow.Dockerfile
+  environment: &airflow-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-db:5432/airflow
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+    AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "true"
+    AIRFLOW__SCHEDULER__MIN_FILE_PROCESS_INTERVAL: "30"
+    # warehouse connection used by dbt and the metrics task
+    AVALON_DB_HOST: postgres
+    AVALON_DB_PORT: "5432"
+    AVALON_DB_USER: ${POSTGRES_USER:-avalon}
+    AVALON_DB_PASSWORD: ${POSTGRES_PASSWORD:-avalon_dev_password}
+    AVALON_DB_NAME: ${POSTGRES_DB:-avalon}
+    DBT_DIR: /opt/airflow/dbt
+  volumes:
+    - ./dags:/opt/airflow/dags:ro
+    - ./sql:/opt/airflow/dbt
+    - airflow-logs:/opt/airflow/logs
+  networks: [avalon, pipeline-internal]
+  depends_on:
+    airflow-db:
+      condition: service_healthy
+
+services:
+  # ---------- streaming path ----------
+  producer:
+    build:
+      context: .
+      dockerfile: docker/pipeline.Dockerfile
+    container_name: avalon-producer
+    command: ["python", "producer.py"]
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_TOPIC: avalon.enrollments
+      AVALON_DSN: postgresql://${POSTGRES_USER:-avalon}:${POSTGRES_PASSWORD:-avalon_dev_password}@postgres:5432/${POSTGRES_DB:-avalon}
+      PRODUCER_RATE: ${PRODUCER_RATE:-2.0}
+      PRODUCER_CORRUPT_RATE: ${PRODUCER_CORRUPT_RATE:-0.02}
+    restart: unless-stopped
+    networks: [avalon]
+
+  consumer:
+    build:
+      context: .
+      dockerfile: docker/pipeline.Dockerfile
+    container_name: avalon-consumer
+    command: ["python", "consumer.py"]
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_TOPIC: avalon.enrollments
+      KAFKA_DLQ_TOPIC: avalon.enrollments.dlq
+      KAFKA_GROUP: avalon-warehouse-loader
+      AVALON_DSN: postgresql://${POSTGRES_USER:-avalon}:${POSTGRES_PASSWORD:-avalon_dev_password}@postgres:5432/${POSTGRES_DB:-avalon}
+    restart: unless-stopped
+    networks: [avalon]
+
+  # one-shot: ensures the DLQ topic exists, then exits
+  dlq-init:
+    image: apache/kafka:3.9.0
+    container_name: avalon-dlq-init
+    entrypoint: ["/bin/sh", "-c"]
+    command: >
+      "/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists
+      --topic avalon.enrollments.dlq --partitions 1 --replication-factor 1"
+    networks: [avalon]
+
+  # ---------- orchestration ----------
+  airflow-db:
+    image: postgres:16.6
+    container_name: avalon-airflow-db
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - airflow-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+    networks: [pipeline-internal]
+
+  airflow-init:
+    <<: *airflow-common
+    container_name: avalon-airflow-init
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        airflow db migrate
+        airflow users create --username admin --password ${AIRFLOW_ADMIN_PASSWORD:-avalon_airflow} \
+          --firstname Avalon --lastname Admin --role Admin --email admin@avalon-university.fr || true
+    restart: "no"
+
+  airflow-webserver:
+    <<: *airflow-common
+    container_name: avalon-airflow-webserver
+    command: webserver
+    ports:
+      - "${AIRFLOW_HOST_PORT:-8081}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-scheduler:
+    <<: *airflow-common
+    container_name: avalon-airflow-scheduler
+    command: scheduler
+    restart: unless-stopped
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+volumes:
+  airflow-db-data:
+  airflow-logs:
+
+networks:
+  pipeline-internal:
+  avalon:
+    external: true

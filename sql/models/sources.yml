@@ -1,0 +1,36 @@
+version: 2
+
+sources:
+  - name: app
+    description: Operational schema behind the Avalon intranet (Block 2)
+    schema: app
+    tables:
+      - name: faculties
+      - name: programs
+      - name: teachers
+      - name: students
+        columns:
+          - name: student_id
+            tests: [unique, not_null]
+      - name: courses
+        columns:
+          - name: course_id
+            tests: [unique, not_null]
+      - name: enrollments
+        description: Historical enrollments (seeded)
+        columns:
+          - name: enrollment_id
+            tests: [unique, not_null]
+
+  - name: streaming
+    description: Raw event landing zone written by the Kafka consumer
+    schema: staging
+    tables:
+      - name: raw_enrollment_events
+        loaded_at_field: loaded_at
+        freshness:
+          warn_after: { count: 1, period: hour }
+          # no error_after: a stopped producer must not block the batch ELT
+        columns:
+          - name: event_id
+            tests: [unique, not_null]

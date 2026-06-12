@@ -1,0 +1,15 @@
+name: avalon_warehouse
+version: "1.0.0"
+profile: avalon
+
+model-paths: ["models"]
+test-paths: ["tests"]
+target-path: target
+clean-targets: [target, dbt_packages]
+
+models:
+  avalon_warehouse:
+    staging:
+      +materialized: view
+    marts:
+      +materialized: table

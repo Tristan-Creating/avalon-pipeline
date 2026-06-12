@@ -1,0 +1,12 @@
+avalon:
+  target: prod
+  outputs:
+    prod:
+      type: postgres
+      host: "{{ env_var('AVALON_DB_HOST', 'postgres') }}"
+      port: "{{ env_var('AVALON_DB_PORT', '5432') | int }}"
+      user: "{{ env_var('AVALON_DB_USER', 'avalon') }}"
+      password: "{{ env_var('AVALON_DB_PASSWORD', 'avalon_dev_password') }}"
+      dbname: "{{ env_var('AVALON_DB_NAME', 'avalon') }}"
+      schema: warehouse
+      threads: 4

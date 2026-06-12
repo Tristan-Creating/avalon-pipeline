@@ -1,0 +1,62 @@
+version: 2
+
+models:
+  - name: dim_student
+    description: One row per student, denormalised with program & faculty.
+    columns:
+      - name: student_key
+        tests: [unique, not_null]
+      - name: faculty
+        tests: [not_null]
+
+  - name: dim_course
+    description: One row per course, denormalised with faculty & teacher.
+    columns:
+      - name: course_key
+        tests: [unique, not_null]
+      - name: ects
+        tests: [not_null]
+
+  - name: dim_date
+    description: Calendar with academic year & semester (Sep-Aug).
+    columns:
+      - name: date_key
+        tests: [unique, not_null]
+      - name: semester
+        tests:
+          - accepted_values:
+              values: ["S1", "S2"]
+
+  - name: fact_enrollments
+    description: >
+      Grain: one row per student × course × academic year. Batch history and
+      streamed events merged; batch wins on conflict (it carries grades).
+    columns:
+      - name: enrollment_sk
+        tests: [unique, not_null]
+      - name: student_key
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_student')
+              field: student_key
+      - name: course_key
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_course')
+              field: course_key
+      - name: date_key
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_date')
+              field: date_key
+      - name: status
+        tests:
+          - accepted_values:
+              values: ["in_progress", "completed", "failed", "dropped"]
+      - name: record_source
+        tests:
+          - accepted_values:
+              values: ["batch", "stream"]
